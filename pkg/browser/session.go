@@ -19,6 +19,7 @@ type Options struct {
 	Height     int
 	Headed     bool
 	Zoom       float64
+	Scale      float64 // device pixels per CSS pixel
 	ChromePath string
 }
 
@@ -36,6 +37,10 @@ type Session struct {
 	opts       Options
 	owned      bool
 	stopEvents context.CancelFunc
+
+	recMu   sync.Mutex
+	active  *activeRecording
+	recView RecordingView
 }
 
 // WrapOptions configures a session built around an existing page.
@@ -47,8 +52,9 @@ type WrapOptions struct {
 
 // Wrap builds a session around a page owned by the caller, for example one tab
 // of a browser that must outlive this process. It attaches the console,
-// network and dialog listeners and applies no viewport override. Close detaches
-// the listeners and never closes the page or its browser.
+// network and dialog listeners and applies no viewport override, except while
+// recording with a RecordingView. Close detaches the listeners and never closes
+// the page or its browser.
 func Wrap(page *rod.Page, opts WrapOptions) (*Session, error) {
 	if page == nil {
 		return nil, fmt.Errorf("cannot wrap a nil page")
@@ -85,8 +91,16 @@ func Start(opts Options) (*Session, error) {
 	if opts.Zoom <= 0 {
 		opts.Zoom = 1
 	}
+	if opts.Scale <= 0 {
+		opts.Scale = 1
+	}
 
 	l := launcher.New().Headless(!opts.Headed)
+	if opts.Scale != 1 {
+		// Headless screencast frames only get the extra pixels when the flag
+		// and the emulated DeviceScaleFactor below agree.
+		l = l.Set("force-device-scale-factor", fmt.Sprintf("%g", opts.Scale))
+	}
 	if opts.ChromePath != "" {
 		l = l.Bin(opts.ChromePath)
 	} else if bin, exists := launcher.LookPath(); exists {
@@ -113,7 +127,7 @@ func Start(opts Options) (*Session, error) {
 	err = page.SetViewport(&proto.EmulationSetDeviceMetricsOverride{
 		Width:             opts.Width,
 		Height:            opts.Height,
-		DeviceScaleFactor: 1,
+		DeviceScaleFactor: opts.Scale,
 	})
 	if err != nil {
 		br.Close()
@@ -140,10 +154,15 @@ func Start(opts Options) (*Session, error) {
 
 // Close shuts down the browser of an owned session. For a wrapped session it
 // only stops the event listeners; the page and browser are left exactly as
-// they are.
+// they are. A running recording is finished first.
 func (s *Session) Close() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+
+	var recErr error
+	if s.Recording() {
+		_, recErr = s.StopRecording()
+	}
 
 	if s.stopEvents != nil {
 		s.stopEvents()
@@ -151,12 +170,14 @@ func (s *Session) Close() error {
 	}
 	if !s.owned {
 		s.page = nil
-		return nil
+		return recErr
 	}
 
-	var err error
+	err := recErr
 	if s.browser != nil {
-		err = s.browser.Close()
+		if closeErr := s.browser.Close(); err == nil {
+			err = closeErr
+		}
 		s.browser = nil
 	}
 	if s.launcher != nil {
@@ -198,6 +219,9 @@ func (s *Session) Info() map[string]interface{} {
 	if s.opts.Width > 0 && s.opts.Height > 0 {
 		info["width"] = s.opts.Width
 		info["height"] = s.opts.Height
+	}
+	if s.opts.Scale > 0 {
+		info["scale"] = s.opts.Scale
 	}
 	if pi, err := s.page.Info(); err == nil {
 		info["url"] = pi.URL

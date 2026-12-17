@@ -64,13 +64,16 @@ Everything else is a per-call tool parameter: viewport size, `headed`, and `zoom
 
 | Tool | Params |
 |---|---|
-| `start_session` | `width`, `height`, `headed`, `zoom` |
+| `start_session` | `width`, `height`, `headed`, `zoom`, `scale` |
 | `close_session` | — |
 | `navigate` | `url` |
 
-`zoom` re-renders the page at that scale and is re-applied after every navigation. It is the way to
-get sharp captures: an element screenshot at `zoom: 2` has roughly twice the pixels, genuinely
-re-rendered rather than upscaled. Layout reflows at the new zoom.
+There are two ways to get sharp captures, and they work together:
+
+- `scale` adds pixels and leaves the layout alone. `width: 1920, height: 1080, scale: 2` lays the
+  page out at 1920x1080 and gives 3840x2160 viewport screenshots and recordings.
+- `zoom` makes the page itself larger, so text is easier to read in a video. The layout reflows. It
+  is re-applied after every navigation.
 
 ### Inspect
 
@@ -98,7 +101,7 @@ for. `evaluate` covers app-state inspection generically — no framework-specifi
 | Tool | Params |
 |---|---|
 | `click` | `selector` |
-| `type_text` | `selector`, `text`, `clear` |
+| `type_text` | `selector`, `text`, `clear`, `delay_ms` (pause between characters) |
 | `press_key` | `key`, e.g. `"Meta+Enter"` |
 | `hover` | `selector` |
 | `scroll` | `selector` (scroll into view) or `x`/`y` delta |
@@ -135,6 +138,46 @@ a later navigation. Buffers hold the last 1000 console entries and 500 requests.
 Returns the exact path written plus the image dimensions. `zoom` here applies to that shot only and
 the session zoom is restored afterwards.
 
+### Record video
+
+| Tool | Params |
+|---|---|
+| `start_recording` | `output_path` (absolute `.mp4`, required), `fps` (30 or 60), `cursor` (default true) |
+| `stop_recording` | none |
+| `run_steps` | `steps[]` of `{tool, arguments}` |
+
+Records the page to H.264 at a constant frame rate, without sound. It needs
+[ffmpeg](https://ffmpeg.org) on `PATH` (`brew install ffmpeg`). An existing file is never
+overwritten. `stop_recording` returns when the file is playable and reports `path`, `duration_ms`,
+`width`, `height`, `fps`, `bytes`, and a `warning` if the picture has a problem.
+
+While a recording runs, a mouse pointer is drawn into the page, `click` and `hover` move it
+smoothly, clicks show a ripple, and scrolling is animated. The pointer is not part of `snapshot` or
+`find` results and is removed afterwards. The recording continues across `navigate`.
+
+Time between separate tool calls ends up in the video, so put a whole scenario into one `run_steps`
+call. Any other tool can be a step, plus `pause` with `ms`:
+
+```json
+{"steps": [
+  {"tool": "start_recording", "arguments": {"output_path": "/Users/me/videos/demo.mp4"}},
+  {"tool": "pause", "arguments": {"ms": 1500}},
+  {"tool": "type_text", "arguments": {"selector": "#chat-input", "text": "Give me three tips.", "delay_ms": 45}},
+  {"tool": "click", "arguments": {"selector": "#send"}},
+  {"tool": "wait_for", "arguments": {"condition": "selector_visible", "selector": "#stop"}},
+  {"tool": "wait_for", "arguments": {"condition": "selector_hidden", "selector": "#stop", "timeout_ms": 90000}},
+  {"tool": "pause", "arguments": {"ms": 3000}},
+  {"tool": "stop_recording"}
+]}
+```
+
+It stops at the first failing step and names it. A running recording is left running, so call
+`stop_recording` to keep what was filmed. `close_session`, a new `start_session` and quitting the
+server all finish a running recording first.
+
+With `headed: true` on a high resolution display, a recording has the display's pixel density even at
+`scale: 1`.
+
 ## Terminal mode
 
 Every tool is drivable from the shell against the bundled fixture page, using the same handler layer
@@ -148,6 +191,7 @@ go run ./cmd -navigate URL -snapshot
 go run ./cmd -navigate URL -shot /abs/path.png -selector ".card" -zoom 2
 go run ./cmd -navigate URL -wait "text_visible:Ready" -timeout 45000
 go run ./cmd -navigate URL -console -pattern "credit"
+go run ./cmd -navigate URL -record /abs/demo.mp4 -width 1920 -height 1080 -scale 2 -click "#send" -wait-after "text_visible:Done"
 go run ./cmd -navigate URL -click "#send" -wait-after "text_visible:Done" -requests -url-pattern "/api/" -body
 ```
 
@@ -161,12 +205,13 @@ go run ./cmd -navigate URL -click "#send" -wait-after "text_visible:Done" -reque
   `httptest`. Each test pins one pain point: early wait return, console object expansion, filtered
   requests with body, compact snapshot whose selectors all resolve, hidden-element diagnosis,
   absolute-path capture, off-screen element capture, and the 2× zoom check. These skip cleanly when
-  Chrome is not installed.
+  Chrome is not installed, and the recording tests when ffmpeg is missing. `-short` skips the one
+  that records for over 30 seconds.
 
 ## Not implemented (later phases)
 
 Persistent injected CSS/JS across navigations, full-page scroll-and-stitch, viewport presets,
-fused capture-on-condition, typing-animation frames, burst capture, synthetic cursor overlay, video.
+fused capture-on-condition, burst capture.
 Iframe contents are not addressable: the `<iframe>` element itself appears in snapshots and
 `get_element`, but selectors do not reach inside it.
 

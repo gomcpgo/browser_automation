@@ -33,8 +33,9 @@ var allTools = []protocol.Tool{
 		Description: "Start a browser session. One browser and one page stay open across all " +
 			"subsequent tool calls, and console/network capture begins immediately, so " +
 			"get_console, get_requests and wait_for see the full history. Call this first. " +
-			"Use zoom (not viewport size) to make screenshots sharper: zoom re-renders the page " +
-			"at that scale, so a 2x zoom element screenshot has 2x the pixels. " +
+			"Two ways to get sharper screenshots and recordings: scale adds pixels and leaves the " +
+			"layout alone (1920x1080 at scale 2 is recorded in 4K), zoom enlarges the page itself " +
+			"so text is bigger and the layout reflows. " +
 			"JavaScript dialogs (alert/confirm/prompt) are dismissed automatically so they cannot " +
 			"block the page; each one is reported in get_console at level warn.",
 		InputSchema: json.RawMessage(`{
@@ -43,13 +44,14 @@ var allTools = []protocol.Tool{
 					"width": {"type": "integer", "description": "Viewport width in CSS pixels (default 1280)"},
 					"height": {"type": "integer", "description": "Viewport height in CSS pixels (default 800)"},
 					"headed": {"type": "boolean", "description": "Show a real browser window instead of running headless (default false). Use when a human must click something, e.g. an approval gate."},
-					"zoom": {"type": "number", "description": "Page zoom applied to every page and re-applied after navigation (default 1). 2 renders everything at 2x for sharp captures."}
+					"zoom": {"type": "number", "description": "Page zoom applied to every page and re-applied after navigation (default 1). 2 makes everything twice as large."},
+					"scale": {"type": "number", "description": "Device pixels per CSS pixel (default 1). 2 doubles the width and height of viewport screenshots and recordings without changing the layout."}
 				}
 			}`),
 	},
 	{
 		Name:        "close_session",
-		Description: "Close the browser session and discard its console and network buffers.",
+		Description: "Close the browser session and discard its console and network buffers. A running recording is finished first.",
 		InputSchema: json.RawMessage(`{"type": "object", "properties": {}}`),
 	},
 	{
@@ -113,7 +115,8 @@ var allTools = []protocol.Tool{
 				"properties": {
 					"selector": {"type": "string", "description": "CSS selector of the input, textarea or contenteditable element"},
 					"text": {"type": "string", "description": "Text to type"},
-					"clear": {"type": "boolean", "description": "Clear existing content before typing (default false)"}
+					"clear": {"type": "boolean", "description": "Clear existing content before typing (default false)"},
+					"delay_ms": {"type": "integer", "description": "Pause between characters, so a recording shows the text being typed (default 0: all at once). 40 to 60 looks natural."}
 				},
 				"required": ["selector", "text"]
 			}`),
@@ -286,6 +289,59 @@ var allTools = []protocol.Tool{
 					"zoom": {"type": "number", "description": "Render at this zoom for this shot only, then restore the session zoom. Layout reflows, so the element box changes too."}
 				},
 				"required": ["output_path"]
+			}`),
+	},
+	{
+		Name: "start_recording",
+		Description: "Start recording the page to an H.264 MP4 at a constant frame rate, without sound. " +
+			"Returns once the first frame is in; finish with stop_recording. Every second between " +
+			"tool calls ends up in the video, so put start_recording, the actions and " +
+			"stop_recording into one run_steps call. The recording follows this one tab and " +
+			"continues across navigate. While it runs, click, hover and scroll move smoothly. " +
+			"Use scale on start_session for 4K. Needs ffmpeg on PATH.",
+		InputSchema: json.RawMessage(`{
+				"type": "object",
+				"properties": {
+					"output_path": {"type": "string", "description": "Absolute path of the .mp4 to write. Parent directories are created. An existing file is never overwritten."},
+					"fps": {"type": "integer", "enum": [30, 60], "description": "Frame rate of the video (default 30)"},
+					"cursor": {"type": "boolean", "description": "Draw a mouse pointer with a ripple on each click (default true)"}
+				},
+				"required": ["output_path"]
+			}`),
+	},
+	{
+		Name: "stop_recording",
+		Description: "Finish the running recording. The file is complete and playable when this " +
+			"returns. Reports path, duration_ms, width, height, fps, bytes and a warning if " +
+			"something went wrong with the picture.",
+		InputSchema: json.RawMessage(`{"type": "object", "properties": {}}`),
+	},
+	{
+		Name: "run_steps",
+		Description: "Run several tools one after another in a single call, with no delay between " +
+			"them. Use it for recordings, where time spent between separate calls would show up as " +
+			"dead time in the video. Any other tool can be a step, plus pause with ms, which holds " +
+			"the picture so viewers can read. Stops at the first failing step and names it; a " +
+			"running recording is then left running. Returns one line per step, not the steps' " +
+			"full output. When waiting for a streamed answer, first wait for its busy indicator to " +
+			"appear and then for it to go away.",
+		InputSchema: json.RawMessage(`{
+				"type": "object",
+				"properties": {
+					"steps": {
+						"type": "array",
+						"description": "Steps in order, e.g. [{\"tool\": \"click\", \"arguments\": {\"selector\": \"#send\"}}, {\"tool\": \"pause\", \"arguments\": {\"ms\": 1500}}]",
+						"items": {
+							"type": "object",
+							"properties": {
+								"tool": {"type": "string", "description": "Tool name, or pause"},
+								"arguments": {"type": "object", "description": "Arguments of that tool"}
+							},
+							"required": ["tool"]
+						}
+					}
+				},
+				"required": ["steps"]
 			}`),
 	},
 }

@@ -22,6 +22,10 @@ func (h *Handler) handleStartSession(args map[string]interface{}) (*protocol.Cal
 	if err != nil {
 		return errorResponse(err)
 	}
+	scale, err := optFloat(args, "scale", 1)
+	if err != nil {
+		return errorResponse(err)
+	}
 
 	h.mu.Lock()
 	if h.session != nil {
@@ -35,6 +39,7 @@ func (h *Handler) handleStartSession(args map[string]interface{}) (*protocol.Cal
 		Height:     height,
 		Headed:     headed,
 		Zoom:       zoom,
+		Scale:      scale,
 		ChromePath: h.chromePath,
 	})
 	if err != nil {
@@ -57,8 +62,12 @@ func (h *Handler) handleCloseSession() (*protocol.CallToolResponse, error) {
 	if sess == nil {
 		return textResponse("no session was open")
 	}
+	recording := sess.Recording()
 	if err := sess.Close(); err != nil {
 		return errorResponse(err)
+	}
+	if recording {
+		return textResponse("session closed; the running recording was finished and saved")
 	}
 	return textResponse("session closed")
 }
