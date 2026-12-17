@@ -26,18 +26,29 @@ type Handler struct {
 	session    *browser.Session
 	chromePath string
 	source     SessionSource
+	dispatch   func(context.Context, *protocol.CallToolRequest) (*protocol.CallToolResponse, error)
 }
 
 // New creates a handler with no session started yet. An empty chromePath lets
 // rod auto-detect the browser.
 func New(chromePath string) *Handler {
-	return &Handler{chromePath: chromePath}
+	h := &Handler{chromePath: chromePath}
+	h.dispatch = h.CallTool
+	return h
 }
 
 // NewWithSource creates a handler whose session comes from src. start_session
 // and close_session are then the host's job; calling them here fails.
 func NewWithSource(src SessionSource) *Handler {
-	return &Handler{source: src}
+	h := &Handler{source: src}
+	h.dispatch = h.CallTool
+	return h
+}
+
+// SetStepDispatch makes run_steps call tools through the host server, so the
+// host's own tools can be steps too.
+func (h *Handler) SetStepDispatch(call func(context.Context, *protocol.CallToolRequest) (*protocol.CallToolResponse, error)) {
+	h.dispatch = call
 }
 
 // ListTools returns the available tools.
@@ -72,7 +83,7 @@ func (h *Handler) CallTool(ctx context.Context, req *protocol.CallToolRequest) (
 	case "click":
 		return h.handleClick(args)
 	case "type_text":
-		return h.handleTypeText(args)
+		return h.handleTypeText(ctx, args)
 	case "insert_text":
 		return h.handleInsertText(args)
 	case "find":
@@ -93,6 +104,12 @@ func (h *Handler) CallTool(ctx context.Context, req *protocol.CallToolRequest) (
 		return h.handleEvaluate(args)
 	case "screenshot":
 		return h.handleScreenshot(args)
+	case "start_recording":
+		return h.handleStartRecording(args)
+	case "stop_recording":
+		return h.handleStopRecording()
+	case "run_steps":
+		return h.handleRunSteps(ctx, args)
 	}
 
 	return nil, fmt.Errorf("unknown tool: %s", req.Name)

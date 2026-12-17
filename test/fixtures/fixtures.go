@@ -5,9 +5,10 @@ package fixtures
 import (
 	"embed"
 	"net/http"
+	"strings"
 )
 
-//go:embed testpage.html frame.html
+//go:embed testpage.html frame.html strict.html strict.js
 var files embed.FS
 
 // Handler serves the fixture page plus a small JSON API endpoint.
@@ -26,6 +27,12 @@ func Handler() http.Handler {
 			name = "testpage.html"
 		case "/frame.html":
 			name = "frame.html"
+		case "/strict.html":
+			name = "strict.html"
+			w.Header().Set("Content-Security-Policy",
+				"default-src 'none'; script-src 'self'; style-src 'none'; require-trusted-types-for 'script'; trusted-types 'none'")
+		case "/strict.js":
+			name = "strict.js"
 		default:
 			http.NotFound(w, r)
 			return
@@ -35,7 +42,11 @@ func Handler() http.Handler {
 			http.NotFound(w, r)
 			return
 		}
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		contentType := "text/html; charset=utf-8"
+		if strings.HasSuffix(name, ".js") {
+			contentType = "text/javascript; charset=utf-8"
+		}
+		w.Header().Set("Content-Type", contentType)
 		w.Write(data)
 	})
 

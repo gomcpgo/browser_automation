@@ -112,10 +112,9 @@ browser_automation/
 - ~~Always re-apply the effective zoom before capture~~ — fixed, caveat 2
 
 **Phase 3 — deferred (complex demo captures):**
-- Typing animation frames ("type over N ms, frame every X%")
 - Burst capture during streaming
-- Synthetic cursor overlay with click-ripple
-- Video
+- Done: typing at human speed, synthetic cursor with click ripple, and video. See "Record video" in
+  the README.
 
 **Non-goals:** Vue/Pinia-specific tools (generic `evaluate` covers it), session recording/replay,
 visual diffing.

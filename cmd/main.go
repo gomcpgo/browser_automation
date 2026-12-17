@@ -8,7 +8,9 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"os/signal"
 	"strings"
+	"syscall"
 
 	"github.com/gomcpgo/browser_automation/pkg/browser"
 	mcpHandler "github.com/gomcpgo/browser_automation/pkg/handler"
@@ -46,6 +48,8 @@ func main() {
 		width         int
 		height        int
 		headed        bool
+		scale         float64
+		record        string
 	)
 
 	flag.StringVar(&serveFixtures, "serve-fixtures", "", "Serve the test fixture page on this address (e.g. :8899) and block")
@@ -69,7 +73,9 @@ func main() {
 	flag.StringVar(&urlPattern, "url-pattern", "", "With -requests: URL filter regex")
 	flag.StringVar(&shot, "shot", "", "Write a screenshot to this absolute path")
 	flag.StringVar(&selector, "selector", "", "With -shot: capture this element only")
-	flag.Float64Var(&zoom, "zoom", 1, "Page zoom (sharpness lever)")
+	flag.Float64Var(&zoom, "zoom", 1, "Page zoom: makes the page itself larger")
+	flag.Float64Var(&scale, "scale", 1, "Device pixels per CSS pixel: 2 records 1920x1080 in 4K")
+	flag.StringVar(&record, "record", "", "Record to this absolute .mp4 path, from after -navigate until the last action")
 	flag.IntVar(&width, "width", 1280, "Viewport width")
 	flag.IntVar(&height, "height", 800, "Viewport height")
 	flag.BoolVar(&headed, "headed", false, "Run with a visible browser window")
@@ -88,20 +94,32 @@ func main() {
 	h := mcpHandler.New(chromePath)
 	ctx := context.Background()
 
+	// Finish a running recording and close Chrome when asked to quit.
+	quit := make(chan os.Signal, 1)
+	signal.Notify(quit, os.Interrupt, syscall.SIGTERM)
+	go func() {
+		<-quit
+		h.Shutdown()
+		os.Exit(0)
+	}()
+
 	terminalMode := navigate != "" || doSnapshot || element != "" || eval != "" || click != "" ||
 		typeText != "" || pressKey != "" || hover != "" || scroll != "" || wait != "" ||
-		waitAfter != "" || console || requests || shot != ""
+		waitAfter != "" || console || requests || shot != "" || record != ""
 
 	if terminalMode {
 		defer h.Shutdown()
 
 		run(ctx, h, "start_session", map[string]interface{}{
 			"width": float64(width), "height": float64(height),
-			"headed": headed, "zoom": zoom,
+			"headed": headed, "zoom": zoom, "scale": scale,
 		})
 
 		if navigate != "" {
 			run(ctx, h, "navigate", map[string]interface{}{"url": navigate})
+		}
+		if record != "" {
+			run(ctx, h, "start_recording", map[string]interface{}{"output_path": record})
 		}
 		if wait != "" {
 			run(ctx, h, "wait_for", waitArgs(wait, timeout))
@@ -150,6 +168,9 @@ func main() {
 			}
 			run(ctx, h, "screenshot", args)
 		}
+		if record != "" {
+			run(ctx, h, "stop_recording", nil)
+		}
 		return
 	}
 
@@ -168,6 +189,7 @@ func main() {
 		h.Shutdown()
 		log.Fatalf("Server error: %v", err)
 	}
+	h.Shutdown()
 }
 
 // waitArgs turns 'condition:value' into the right parameter for the condition.

@@ -1,7 +1,9 @@
 package handler
 
 import (
+	"context"
 	"fmt"
+	"time"
 
 	"github.com/gomcpgo/mcp/pkg/protocol"
 )
@@ -22,7 +24,7 @@ func (h *Handler) handleClick(args map[string]interface{}) (*protocol.CallToolRe
 	return jsonResponse(map[string]interface{}{"clicked": selector, "match_count": count})
 }
 
-func (h *Handler) handleTypeText(args map[string]interface{}) (*protocol.CallToolResponse, error) {
+func (h *Handler) handleTypeText(ctx context.Context, args map[string]interface{}) (*protocol.CallToolResponse, error) {
 	sess, err := h.requireSession()
 	if err != nil {
 		return errorResponse(err)
@@ -39,7 +41,20 @@ func (h *Handler) handleTypeText(args map[string]interface{}) (*protocol.CallToo
 	if err != nil {
 		return errorResponse(err)
 	}
-	count, err := sess.TypeText(selector, text, clear)
+	delayMs, err := optInt(args, "delay_ms", 0)
+	if err != nil {
+		return errorResponse(err)
+	}
+	if delayMs < 0 {
+		return errorResponse(fmt.Errorf("delay_ms must not be negative"))
+	}
+
+	var count int
+	if delayMs > 0 {
+		count, err = sess.TypeTextSlowly(ctx, selector, text, clear, time.Duration(delayMs)*time.Millisecond)
+	} else {
+		count, err = sess.TypeText(selector, text, clear)
+	}
 	if err != nil {
 		return errorResponse(err)
 	}
