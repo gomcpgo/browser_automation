@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/gomcpgo/browser_automation/pkg/browser"
 	"github.com/gomcpgo/browser_automation/pkg/monitor"
 	"github.com/gomcpgo/mcp/pkg/protocol"
 )
@@ -38,6 +39,10 @@ func (h *Handler) handleWaitFor(ctx context.Context, args map[string]interface{}
 	if err != nil {
 		return errorResponse(err)
 	}
+	frame, err := optString(args, "frame")
+	if err != nil {
+		return errorResponse(err)
+	}
 	idleMs, err := optInt(args, "idle_ms", 500)
 	if err != nil {
 		return errorResponse(err)
@@ -53,6 +58,7 @@ func (h *Handler) handleWaitFor(ctx context.Context, args map[string]interface{}
 
 	elapsed, err := sess.WaitFor(ctx, monitor.WaitParams{
 		Condition: condition,
+		Frame:     frame,
 		Text:      text,
 		Selector:  selector,
 		Pattern:   pattern,
@@ -167,4 +173,39 @@ func (h *Handler) handleGetRequests(args map[string]interface{}) (*protocol.Call
 		return textResponse("no requests matched")
 	}
 	return jsonResponse(requests)
+}
+
+func (h *Handler) handleInterceptRequests(args map[string]interface{}) (*protocol.CallToolResponse, error) {
+	sess, err := h.requireSession()
+	if err != nil {
+		return errorResponse(err)
+	}
+	var ic browser.Intercept
+	for key, dst := range map[string]*string{
+		"url_pattern": &ic.URLPattern, "method": &ic.Method, "action": &ic.Action, "body": &ic.Body,
+	} {
+		if *dst, err = optString(args, key); err != nil {
+			return errorResponse(err)
+		}
+	}
+	if ic.DelayMs, err = optInt(args, "delay_ms", 0); err != nil {
+		return errorResponse(err)
+	}
+	if ic.Status, err = optInt(args, "status", 200); err != nil {
+		return errorResponse(err)
+	}
+
+	active, err := sess.AddIntercept(ic)
+	if err != nil {
+		return errorResponse(err)
+	}
+	return jsonResponse(map[string]interface{}{"intercepting": ic.URLPattern, "action": ic.Action, "active": active})
+}
+
+func (h *Handler) handleClearIntercepts() (*protocol.CallToolResponse, error) {
+	sess, err := h.requireSession()
+	if err != nil {
+		return errorResponse(err)
+	}
+	return textResponse(fmt.Sprintf("removed %d intercepts", sess.ClearIntercepts()))
 }

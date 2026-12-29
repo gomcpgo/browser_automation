@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/go-rod/rod"
-	"github.com/go-rod/rod/lib/launcher"
 	"github.com/go-rod/rod/lib/proto"
 
 	"github.com/gomcpgo/browser_automation/pkg/monitor"
@@ -26,12 +25,11 @@ type Options struct {
 // Session is one persistent page with console and network listeners attached,
 // so buffers hold history from the moment the session was created.
 //
-// A session either owns its browser (Start launched it, Close kills it) or
-// wraps a page someone else owns (Wrap; Close only detaches the listeners).
+// A session is either a tab of a Browser this server launched (owned), or
+// wraps a page of a browser someone else runs (Wrap). Close never closes the
+// page: that is up to the Browser, or to the caller of Wrap.
 type Session struct {
 	mu         sync.Mutex
-	launcher   *launcher.Launcher
-	browser    *rod.Browser
 	page       *rod.Page
 	mon        *monitor.Monitor
 	opts       Options
@@ -41,6 +39,10 @@ type Session struct {
 	recMu   sync.Mutex
 	active  *activeRecording
 	recView RecordingView
+
+	icMu          sync.Mutex
+	intercepts    []Intercept
+	stopIntercept context.CancelFunc
 }
 
 // WrapOptions configures a session built around an existing page.
@@ -76,113 +78,28 @@ func Wrap(page *rod.Page, opts WrapOptions) (*Session, error) {
 	return s, nil
 }
 
-// Owned reports whether Close will shut the browser down (true) or only
-// detach from a page owned elsewhere (false).
+// Owned reports whether the page belongs to a browser this server launched
+// (true), where the size of the page is the server's to set, or is a page
+// owned elsewhere (false).
 func (s *Session) Owned() bool { return s.owned }
 
-// Start launches Chrome and opens the single page used by the session.
-func Start(opts Options) (*Session, error) {
-	if opts.Width <= 0 {
-		opts.Width = 1280
-	}
-	if opts.Height <= 0 {
-		opts.Height = 800
-	}
-	if opts.Zoom <= 0 {
-		opts.Zoom = 1
-	}
-	if opts.Scale <= 0 {
-		opts.Scale = 1
-	}
-
-	l := launcher.New().Headless(!opts.Headed)
-	if opts.Scale != 1 {
-		// Headless screencast frames only get the extra pixels when the flag
-		// and the emulated DeviceScaleFactor below agree.
-		l = l.Set("force-device-scale-factor", fmt.Sprintf("%g", opts.Scale))
-	}
-	if opts.ChromePath != "" {
-		l = l.Bin(opts.ChromePath)
-	} else if bin, exists := launcher.LookPath(); exists {
-		l = l.Bin(bin)
-	}
-	controlURL, err := l.Launch()
-	if err != nil {
-		return nil, fmt.Errorf("failed to launch chrome: %w", err)
-	}
-
-	br := rod.New().ControlURL(controlURL)
-	if err := br.Connect(); err != nil {
-		l.Cleanup()
-		return nil, fmt.Errorf("failed to connect to chrome: %w", err)
-	}
-
-	page, err := br.Page(proto.TargetCreateTarget{URL: "about:blank"})
-	if err != nil {
-		br.Close()
-		l.Cleanup()
-		return nil, fmt.Errorf("failed to open page: %w", err)
-	}
-
-	err = page.SetViewport(&proto.EmulationSetDeviceMetricsOverride{
-		Width:             opts.Width,
-		Height:            opts.Height,
-		DeviceScaleFactor: opts.Scale,
-	})
-	if err != nil {
-		br.Close()
-		l.Cleanup()
-		return nil, fmt.Errorf("failed to set viewport: %w", err)
-	}
-
-	s := &Session{
-		launcher: l,
-		browser:  br,
-		page:     page,
-		mon:      monitor.New(),
-		opts:     opts,
-		owned:    true,
-	}
-
-	if err := s.attachListeners(); err != nil {
-		s.Close()
-		return nil, err
-	}
-
-	return s, nil
-}
-
-// Close shuts down the browser of an owned session. For a wrapped session it
-// only stops the event listeners; the page and browser are left exactly as
-// they are. A running recording is finished first.
+// Close finishes a running recording, removes the intercepts and stops the
+// event listeners. The page and its browser are left exactly as they are.
 func (s *Session) Close() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	var recErr error
+	var err error
 	if s.Recording() {
-		_, recErr = s.StopRecording()
+		_, err = s.StopRecording()
 	}
-
+	if s.page != nil {
+		// A page that stays open must not keep pausing its requests.
+		s.ClearIntercepts()
+	}
 	if s.stopEvents != nil {
 		s.stopEvents()
 		s.stopEvents = nil
-	}
-	if !s.owned {
-		s.page = nil
-		return recErr
-	}
-
-	err := recErr
-	if s.browser != nil {
-		if closeErr := s.browser.Close(); err == nil {
-			err = closeErr
-		}
-		s.browser = nil
-	}
-	if s.launcher != nil {
-		s.launcher.Cleanup()
-		s.launcher = nil
 	}
 	s.page = nil
 	return err
@@ -243,6 +160,27 @@ func (s *Session) Navigate(url string) error {
 	return s.ApplyZoom(s.opts.Zoom)
 }
 
+// Resize changes the size of the page and keeps everything else, so a layout
+// can be checked at several widths without losing the state of the page.
+func (s *Session) Resize(width, height int) error {
+	if !s.owned {
+		return fmt.Errorf("resize is not available here: the window belongs to a browser this server did not start")
+	}
+	if s.Recording() {
+		return fmt.Errorf("cannot resize while a recording runs, because a video has one size; call stop_recording first")
+	}
+	err := s.Page().SetViewport(&proto.EmulationSetDeviceMetricsOverride{
+		Width:             width,
+		Height:            height,
+		DeviceScaleFactor: s.opts.Scale,
+	})
+	if err != nil {
+		return fmt.Errorf("failed to resize: %w", err)
+	}
+	s.opts.Width, s.opts.Height = width, height
+	return nil
+}
+
 // ApplyZoom sets the page zoom, the documented sharpness lever. It is
 // idempotent: a page that already carries the zoom is left alone, so the reflow
 // pause is only paid when the zoom actually changes. Layout reflows, so callers
@@ -269,9 +207,18 @@ func (s *Session) ApplyZoom(zoom float64) error {
 	return nil
 }
 
-// Eval runs a JS expression and returns its JSON value.
+// Eval runs a JS expression in the page and returns its JSON value.
 func (s *Session) Eval(js string) (interface{}, error) {
-	obj, err := s.Page().Eval(fmt.Sprintf(`() => (%s)`, js))
+	return s.EvalIn("", js)
+}
+
+// EvalIn is Eval inside the iframe that the frame selector matches.
+func (s *Session) EvalIn(frame, js string) (interface{}, error) {
+	page, err := s.Scope(frame)
+	if err != nil {
+		return nil, err
+	}
+	obj, err := page.Eval(fmt.Sprintf(`() => (%s)`, js))
 	if err != nil {
 		return nil, fmt.Errorf("evaluate failed: %w", err)
 	}
@@ -285,14 +232,26 @@ func (s *Session) WaitFor(ctx context.Context, p monitor.WaitParams) (int, error
 	waitCtx, cancel := context.WithTimeout(ctx, time.Duration(p.TimeoutMs)*time.Millisecond+waitGrace)
 	defer cancel()
 
+	// The frame is looked up at every poll: it may not exist yet, and it gets
+	// a new document when it navigates. Until it can be entered nothing in it
+	// is visible, which is an answer and not an error.
+	var frameErr error
 	page := s.page.Context(waitCtx)
 	eval := func(js string) (bool, error) {
-		obj, err := page.Eval(js)
+		scope, err := frameOf(page, p.Frame)
+		if frameErr = err; err != nil {
+			return false, nil
+		}
+		obj, err := scope.Eval(js)
 		if err != nil {
 			return false, err
 		}
 		v, _ := obj.Value.Val().(bool)
 		return v, nil
 	}
-	return monitor.Wait(ctx, s.mon, eval, p)
+	elapsed, err := monitor.Wait(ctx, s.mon, eval, p)
+	if err != nil && frameErr != nil {
+		err = fmt.Errorf("%w: %v", err, frameErr)
+	}
+	return elapsed, err
 }

@@ -111,24 +111,64 @@ func (c *cursor) remove(page *rod.Page) {
 	_, _ = proto.RuntimeEvaluate{Expression: "window.__baCursor && window.__baCursor.remove()"}.Call(page)
 }
 
-// approach brings an element into view and the pointer onto it at a pace a
-// viewer can follow. Outside a recording it does nothing, and rod jumps there.
-func (s *Session) approach(el *rod.Element) error {
-	a := s.activeRecording()
-	if a == nil {
-		return nil
-	}
-	if err := smoothScrollTo(el); err != nil {
-		return err
-	}
-	if a.cursor == nil {
-		return nil
-	}
-	pt, err := el.WaitInteractable()
+// frameZoomJS is how much larger than its own CSS pixels the page of a frame
+// is drawn. It is 1 outside frames and on a page that is not zoomed.
+const frameZoomJS = `() => window.devicePixelRatio / window.top.devicePixelRatio`
+
+// locate scrolls an element into view and returns a point on it, in viewport
+// pixels, once it can be clicked.
+func locate(el *rod.Element) (*proto.Point, error) {
+	zoom, err := el.Eval(frameZoomJS)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	return a.cursor.glide(*pt)
+	if zoom.Value.Num() == 1 {
+		return el.WaitInteractable()
+	}
+	// Chrome reports the position of an element in a frame as if the page
+	// around the frame were not zoomed. rod's check that nothing covers the
+	// element would look at the wrong spot, so it is left out here.
+	if err := el.ScrollIntoView(); err != nil {
+		return nil, err
+	}
+	shape, err := el.Shape()
+	if err != nil {
+		return nil, err
+	}
+	pt := shape.OnePointInside()
+	if pt == nil {
+		return nil, fmt.Errorf("the element has no visible area")
+	}
+	scaled := pt.Scale(zoom.Value.Num())
+	return &scaled, nil
+}
+
+// reach brings an element into view, smoothly while recording, and returns a
+// point on it.
+func (s *Session) reach(el *rod.Element) (proto.Point, error) {
+	if s.Recording() {
+		if err := smoothScrollTo(el); err != nil {
+			return proto.Point{}, err
+		}
+	}
+	pt, err := locate(el)
+	if err != nil {
+		return proto.Point{}, err
+	}
+	return *pt, nil
+}
+
+// mouseTo moves the mouse to a point of the viewport in the given number of
+// steps. While recording with a cursor, the drawn pointer glides there instead
+// and the mouse follows it, at a pace a viewer can follow.
+func (s *Session) mouseTo(pt proto.Point, steps int) error {
+	if a := s.activeRecording(); a != nil && a.cursor != nil {
+		if err := a.cursor.glide(pt); err != nil {
+			return err
+		}
+		return s.page.Mouse.MoveTo(pt)
+	}
+	return s.page.Mouse.MoveLinear(pt, steps)
 }
 
 // smoothScrollTo animates an element to the middle of the view, unless it is

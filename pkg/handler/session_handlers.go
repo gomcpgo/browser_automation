@@ -1,6 +1,8 @@
 package handler
 
 import (
+	"fmt"
+
 	"github.com/gomcpgo/browser_automation/pkg/browser"
 	"github.com/gomcpgo/mcp/pkg/protocol"
 )
@@ -28,13 +30,13 @@ func (h *Handler) handleStartSession(args map[string]interface{}) (*protocol.Cal
 	}
 
 	h.mu.Lock()
-	if h.session != nil {
-		h.session.Close()
-		h.session = nil
+	if h.browser != nil {
+		h.browser.Close()
+		h.browser = nil
 	}
 	h.mu.Unlock()
 
-	sess, err := browser.Start(browser.Options{
+	b, err := browser.Launch(browser.Options{
 		Width:      width,
 		Height:     height,
 		Headed:     headed,
@@ -47,23 +49,27 @@ func (h *Handler) handleStartSession(args map[string]interface{}) (*protocol.Cal
 	}
 
 	h.mu.Lock()
-	h.session = sess
+	h.browser = b
 	h.mu.Unlock()
 
+	sess, err := b.Current()
+	if err != nil {
+		return errorResponse(err)
+	}
 	return jsonResponse(sess.Info())
 }
 
 func (h *Handler) handleCloseSession() (*protocol.CallToolResponse, error) {
 	h.mu.Lock()
-	sess := h.session
-	h.session = nil
+	b := h.browser
+	h.browser = nil
 	h.mu.Unlock()
 
-	if sess == nil {
+	if b == nil {
 		return textResponse("no session was open")
 	}
-	recording := sess.Recording()
-	if err := sess.Close(); err != nil {
+	recording := b.Recording()
+	if err := b.Close(); err != nil {
 		return errorResponse(err)
 	}
 	if recording {
@@ -82,6 +88,28 @@ func (h *Handler) handleNavigate(args map[string]interface{}) (*protocol.CallToo
 		return errorResponse(err)
 	}
 	if err := sess.Navigate(url); err != nil {
+		return errorResponse(err)
+	}
+	return jsonResponse(sess.Info())
+}
+
+func (h *Handler) handleResize(args map[string]interface{}) (*protocol.CallToolResponse, error) {
+	sess, err := h.requireSession()
+	if err != nil {
+		return errorResponse(err)
+	}
+	width, err := optInt(args, "width", 0)
+	if err != nil {
+		return errorResponse(err)
+	}
+	height, err := optInt(args, "height", 0)
+	if err != nil {
+		return errorResponse(err)
+	}
+	if width <= 0 || height <= 0 {
+		return errorResponse(fmt.Errorf("width and height are required and must be positive"))
+	}
+	if err := sess.Resize(width, height); err != nil {
 		return errorResponse(err)
 	}
 	return jsonResponse(sess.Info())

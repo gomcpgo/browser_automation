@@ -1,6 +1,7 @@
 package recording
 
 import (
+	"bytes"
 	"testing"
 	"time"
 )
@@ -35,5 +36,21 @@ func TestQueueIsBounded(t *testing.T) {
 func TestEvenSize(t *testing.T) {
 	if w, h := evenSize(2561, 1639); w != 2560 || h != 1638 {
 		t.Fatalf("got %dx%d", w, h)
+	}
+}
+
+// A recording stopped before the encoder has taken its start time still gets
+// its first frame, so ffmpeg never sees empty input.
+func TestFeedWritesFirstFrameWhenEndedEarly(t *testing.T) {
+	r := &Recorder{opts: Options{FPS: 30}, first: make(chan struct{}), ended: make(chan struct{})}
+	r.Frame([]byte("a"), time.Now())
+	r.End()
+
+	var out bytes.Buffer
+	if err := r.feed(&out, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if out.String() != "a" {
+		t.Fatalf("expected the first frame once, got %q", out.String())
 	}
 }

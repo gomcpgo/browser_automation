@@ -12,6 +12,7 @@ const pollInterval = 100 * time.Millisecond
 // WaitParams describes one wait_for call.
 type WaitParams struct {
 	Condition string
+	Frame     string // iframe the page conditions are checked in; applied by the caller's EvalBool
 	Text      string
 	Selector  string
 	Pattern   string

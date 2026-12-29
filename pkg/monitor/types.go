@@ -11,17 +11,19 @@ type ConsoleEntry struct {
 
 // Request is one captured network request/response pair.
 type Request struct {
-	ID       string    `json:"-"`
-	URL      string    `json:"url"`
-	Method   string    `json:"method"`
-	Status   int       `json:"status,omitempty"`
-	MimeType string    `json:"mime_type,omitempty"`
-	Size     int       `json:"size,omitempty"`
-	Duration int       `json:"duration_ms,omitempty"`
-	Error    string    `json:"error,omitempty"`
-	Body     string    `json:"body,omitempty"`
-	Start    time.Time `json:"-"`
-	Done     bool      `json:"-"`
+	ID       string `json:"-"`
+	URL      string `json:"url"`
+	Method   string `json:"method"`
+	Status   int    `json:"status,omitempty"`
+	MimeType string `json:"mime_type,omitempty"`
+	Size     int    `json:"size,omitempty"`
+	Duration int    `json:"duration_ms,omitempty"`
+	Error    string `json:"error,omitempty"`
+	// Intercepted is the action of the intercept that handled the request.
+	Intercepted string    `json:"intercepted,omitempty"`
+	Body        string    `json:"body,omitempty"`
+	Start       time.Time `json:"-"`
+	Done        bool      `json:"-"`
 }
 
 // ConsoleFilter narrows a console query.

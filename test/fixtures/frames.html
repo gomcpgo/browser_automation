@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>Frames Fixture</title>
+  <style>
+    body { margin: 0; font-family: Arial, Helvetica, sans-serif; }
+    #header { height: 140px; background: #eee; }
+    iframe { display: block; border: 4px solid #999; }
+    #editor { margin-left: 170px; width: 480px; height: 260px; }
+    #foreign { width: 300px; height: 60px; }
+  </style>
+</head>
+<body>
+  <!-- The editor frame sits away from the top left corner, so a click that
+       forgets the frame's position misses its target. -->
+  <div id="header"><span id="outer-text">Outside the frame</span>
+    <button id="add-frame">Add a frame later</button></div>
+  <iframe id="editor" data-testid="document-editor-frame" src="editor.html"></iframe>
+
+  <!-- A sandboxed frame has an origin of its own, like a page from another site. -->
+  <iframe id="foreign" sandbox src="frame.html"></iframe>
+
+  <script>
+    document.getElementById('add-frame').addEventListener('click', function () {
+      setTimeout(function () {
+        var f = document.createElement('iframe');
+        f.id = 'late';
+        f.src = 'editor.html';
+        document.body.appendChild(f);
+      }, 600);
+    });
+  </script>
+</body>
+</html>

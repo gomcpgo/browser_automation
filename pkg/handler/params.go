@@ -3,8 +3,23 @@ package handler
 import (
 	"fmt"
 
+	"github.com/gomcpgo/browser_automation/pkg/browser"
 	"github.com/gomcpgo/browser_automation/pkg/capture"
 )
+
+// reqTarget reads the selector of an element and the optional frame it is
+// looked up in.
+func reqTarget(args map[string]interface{}) (browser.Target, error) {
+	selector, err := reqString(args, "selector")
+	if err != nil {
+		return browser.Target{}, err
+	}
+	frame, err := optString(args, "frame")
+	if err != nil {
+		return browser.Target{}, err
+	}
+	return browser.Target{Frame: frame, Selector: selector}, nil
+}
 
 func reqString(args map[string]interface{}, key string) (string, error) {
 	v, ok := args[key]

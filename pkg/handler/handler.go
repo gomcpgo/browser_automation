@@ -19,11 +19,11 @@ type SessionSource interface {
 }
 
 // Handler implements the MCP protocol for browser automation. It either owns
-// the one persistent session shared by every tool call (New) or asks a
-// SessionSource for it (NewWithSource).
+// the one persistent browser, whose current tab every tool call acts on (New),
+// or asks a SessionSource for the session (NewWithSource).
 type Handler struct {
 	mu         sync.Mutex
-	session    *browser.Session
+	browser    *browser.Browser
 	chromePath string
 	source     SessionSource
 	dispatch   func(context.Context, *protocol.CallToolRequest) (*protocol.CallToolResponse, error)
@@ -74,20 +74,34 @@ func (h *Handler) CallTool(ctx context.Context, req *protocol.CallToolRequest) (
 			return errorResponse(fmt.Errorf("close_session is managed by the host server"))
 		}
 		return h.handleCloseSession()
+	case "list_tabs":
+		return h.handleListTabs()
+	case "new_tab":
+		return h.handleNewTab(args)
+	case "switch_tab":
+		return h.handleSwitchTab(args)
+	case "close_tab":
+		return h.handleCloseTab(args)
 	case "navigate":
 		return h.handleNavigate(args)
+	case "resize":
+		return h.handleResize(args)
 	case "snapshot":
 		return h.handleSnapshot(args)
 	case "get_element":
 		return h.handleGetElement(args)
 	case "click":
 		return h.handleClick(args)
+	case "drag":
+		return h.handleDrag(args)
 	case "type_text":
 		return h.handleTypeText(ctx, args)
 	case "insert_text":
 		return h.handleInsertText(args)
 	case "find":
 		return h.handleFind(args)
+	case "select_option":
+		return h.handleSelectOption(args)
 	case "press_key":
 		return h.handlePressKey(args)
 	case "hover":
@@ -100,6 +114,10 @@ func (h *Handler) CallTool(ctx context.Context, req *protocol.CallToolRequest) (
 		return h.handleGetConsole(args)
 	case "get_requests":
 		return h.handleGetRequests(args)
+	case "intercept_requests":
+		return h.handleInterceptRequests(args)
+	case "clear_intercepts":
+		return h.handleClearIntercepts()
 	case "evaluate":
 		return h.handleEvaluate(args)
 	case "screenshot":
@@ -121,13 +139,27 @@ func (h *Handler) requireSession() (*browser.Session, error) {
 		return h.source.Current()
 	}
 
+	b, err := h.requireBrowser()
+	if err != nil {
+		return nil, err
+	}
+	return b.Current()
+}
+
+// requireBrowser returns the browser of the session, whose tabs this handler
+// manages. With a SessionSource the tabs are the host's.
+func (h *Handler) requireBrowser() (*browser.Browser, error) {
+	if h.source != nil {
+		return nil, fmt.Errorf("tabs are managed by the host server")
+	}
+
 	h.mu.Lock()
 	defer h.mu.Unlock()
 
-	if h.session == nil {
+	if h.browser == nil {
 		return nil, fmt.Errorf("no browser session; call start_session first")
 	}
-	return h.session, nil
+	return h.browser, nil
 }
 
 // Shutdown closes the session if one is open.
@@ -135,9 +167,9 @@ func (h *Handler) Shutdown() {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 
-	if h.session != nil {
-		h.session.Close()
-		h.session = nil
+	if h.browser != nil {
+		h.browser.Close()
+		h.browser = nil
 	}
 }
 

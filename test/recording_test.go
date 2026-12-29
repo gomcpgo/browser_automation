@@ -73,7 +73,12 @@ func record(t *testing.T, h *mcpHandler.Handler, args map[string]interface{}) st
 // evalJS returns the value of a JS expression, formatted as text.
 func evalJS(t *testing.T, h *mcpHandler.Handler, js string) string {
 	t.Helper()
-	return fmt.Sprint(decode(t, call(t, h, "evaluate", map[string]interface{}{"js": js}))["value"])
+	return evalJSArgs(t, h, map[string]interface{}{"js": js})
+}
+
+func evalJSArgs(t *testing.T, h *mcpHandler.Handler, args map[string]interface{}) string {
+	t.Helper()
+	return fmt.Sprint(decode(t, call(t, h, "evaluate", args))["value"])
 }
 
 const cursorShown = `!!document.querySelector('[data-ba-cursor]:popover-open')`

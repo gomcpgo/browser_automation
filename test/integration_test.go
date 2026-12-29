@@ -335,8 +335,22 @@ func TestRectCapture(t *testing.T) {
 	}
 }
 
-// TestIframeBehaviour pins down what v1 does with iframes: the frame element is
-// addressable, its contents are not. Full frame support is a later phase.
+// TestElementScreenshotAtScaleTwo covers an element capture when the picture
+// has two device pixels per CSS pixel.
+func TestElementScreenshotAtScaleTwo(t *testing.T) {
+	h, base := setup(t)
+	call(t, h, "start_session", map[string]interface{}{"width": float64(1200), "height": float64(800), "scale": float64(2)})
+	call(t, h, "navigate", map[string]interface{}{"url": base})
+
+	path := filepath.Join(t.TempDir(), "detail.png")
+	res := decode(t, call(t, h, "screenshot", map[string]interface{}{"output_path": path, "selector": "#detail"}))
+	if res["width"] != float64(400) || res["height"] != float64(120) {
+		t.Fatalf("#detail is 200x60 CSS pixels, so expected 400x120, got %vx%v", res["width"], res["height"])
+	}
+}
+
+// TestIframeBehaviour pins down that a frame is entered only when asked: the
+// frame element is addressable from the page, its contents need frame.
 func TestIframeBehaviour(t *testing.T) {
 	h, _ := setup(t)
 
@@ -348,6 +362,11 @@ func TestIframeBehaviour(t *testing.T) {
 	msg := callExpectingError(t, h, "get_element", map[string]interface{}{"selector": "#frame-text"})
 	if !strings.Contains(msg, "no element matches") {
 		t.Fatalf("unexpected error for in-frame selector: %s", msg)
+	}
+
+	res = decode(t, call(t, h, "get_element", map[string]interface{}{"selector": "#frame-text", "frame": "#inner"}))
+	if res["text"] != "Inner frame content" {
+		t.Fatalf("expected the text inside the frame, got %v", res["text"])
 	}
 }
 
