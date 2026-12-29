@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>Controls Fixture</title>
+  <style>
+    body { margin: 0; padding: 20px; font-family: Arial, Helvetica, sans-serif; }
+  </style>
+</head>
+<body>
+  <!-- Native select: proves select_option fires input and change -->
+  <select id="model">
+    <option value="">Choose a model</option>
+    <option value="fast-1">Fast</option>
+    <option value="smart-2">Smart and slow</option>
+  </select>
+  <p id="model-events"></p>
+  <button id="not-a-select">Not a select</button>
+
+  <!-- Pages opened by the page: a link to a new tab and window.open -->
+  <a id="open-link" href="popup.html" target="_blank">Upgrade page</a>
+  <button id="open-window">Open window</button>
+
+  <!-- Click at a position, and double click -->
+  <button id="pad-btn" style="display: block; width: 160px; height: 50px;">Pad</button>
+  <p id="pad-log"></p>
+
+  <!-- Dragged with mouse events: has no handler for a plain click -->
+  <div id="stage" style="position: relative; width: 500px; height: 220px; background: #eef;">
+    <div id="box" style="position: absolute; z-index: 1; left: 20px; top: 20px; width: 60px; height: 60px; background: #2563eb;"></div>
+    <div id="target" style="position: absolute; left: 380px; top: 120px; width: 80px; height: 80px; border: 2px dashed #333; box-sizing: border-box;"></div>
+  </div>
+
+  <script>
+    // A drag made of mouse events, as splitters and editors do it.
+    function draggable(el, state) {
+      var from = null;
+      el.addEventListener('mousedown', function (e) {
+        from = { x: e.clientX, y: e.clientY, left: el.offsetLeft, top: el.offsetTop };
+        state.moves = 0;
+        e.preventDefault();
+      });
+      document.addEventListener('mousemove', function (e) {
+        if (!from) return;
+        state.moves++;
+        el.style.left = (from.left + e.clientX - from.x) + 'px';
+        el.style.top = (from.top + e.clientY - from.y) + 'px';
+      });
+      document.addEventListener('mouseup', function () {
+        if (from) state.drops = (state.drops || 0) + 1;
+        from = null;
+      });
+    }
+    document.getElementById('open-window').addEventListener('click', function () { window.open('popup.html'); });
+
+    window.dragState = {};
+    draggable(document.getElementById('box'), window.dragState);
+
+    var pad = document.getElementById('pad-btn');
+    ['click', 'dblclick'].forEach(function (name) {
+      pad.addEventListener(name, function (e) {
+        document.getElementById('pad-log').textContent += name + (name === 'click' ? e.detail : '') + ' ';
+      });
+    });
+
+    var model = document.getElementById('model');
+    ['input', 'change'].forEach(function (name) {
+      model.addEventListener(name, function () {
+        document.getElementById('model-events').textContent += name + ':' + model.value + ' ';
+      });
+    });
+  </script>
+</body>
+</html>

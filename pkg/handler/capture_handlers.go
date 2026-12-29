@@ -1,6 +1,8 @@
 package handler
 
 import (
+	"fmt"
+
 	"github.com/gomcpgo/browser_automation/pkg/capture"
 	"github.com/gomcpgo/mcp/pkg/protocol"
 )
@@ -26,6 +28,14 @@ func (h *Handler) handleScreenshot(args map[string]interface{}) (*protocol.CallT
 	if err != nil {
 		return errorResponse(err)
 	}
+	frame, err := optString(args, "frame")
+	if err != nil {
+		return errorResponse(err)
+	}
+	if frame != "" && selector == "" {
+		return errorResponse(fmt.Errorf("frame needs selector: it names the frame the selector is looked up in. " +
+			"To capture the frame itself, pass its selector as selector"))
+	}
 
 	params := capture.Params{OutputPath: outputPath, Selector: selector, Rect: rect}
 	if err := params.Validate(); err != nil {
@@ -47,7 +57,12 @@ func (h *Handler) handleScreenshot(args map[string]interface{}) (*protocol.CallT
 		defer sess.ApplyZoom(sess.Zoom())
 	}
 
-	result, err := capture.Screenshot(sess.Page(), params)
+	// The frame is entered after the zoom, which reflows the page.
+	page, err := sess.Scope(frame)
+	if err != nil {
+		return errorResponse(err)
+	}
+	result, err := capture.Screenshot(page, params)
 	if err != nil {
 		return errorResponse(err)
 	}

@@ -9,6 +9,7 @@ import (
 
 	"github.com/go-rod/rod"
 	"github.com/go-rod/rod/lib/proto"
+	"github.com/go-rod/rod/lib/utils"
 )
 
 // Rect is an explicit crop region in CSS pixels.
@@ -52,6 +53,36 @@ func (p Params) Validate() error {
 	return nil
 }
 
+// boxScaleJS gives the two factors between the box Chrome reports for an
+// element and the pixels of a viewport screenshot: the zoom of the page around
+// the element's frame, which that box leaves out, and the device pixels per
+// CSS pixel.
+const boxScaleJS = `() => [window.devicePixelRatio / window.top.devicePixelRatio, window.top.devicePixelRatio]`
+
+// elementShot crops an element out of a viewport screenshot. rod's own element
+// screenshot takes the reported box for pixels of the picture, which is wrong
+// at a device scale other than 1 and for an element in a frame on a zoomed page.
+func elementShot(page *rod.Page, el *rod.Element) ([]byte, error) {
+	full, err := page.Screenshot(false, &proto.PageCaptureScreenshot{
+		Format: proto.PageCaptureScreenshotFormatPng,
+	})
+	if err != nil {
+		return nil, err
+	}
+	shape, err := el.Shape()
+	if err != nil {
+		return nil, err
+	}
+	factors, err := el.Eval(boxScaleJS)
+	if err != nil {
+		return nil, err
+	}
+	scale := factors.Value.Get("0").Num() * factors.Value.Get("1").Num()
+	box := shape.Box()
+	return utils.CropImage(full, 0,
+		int(box.X*scale), int(box.Y*scale), int(box.Width*scale), int(box.Height*scale))
+}
+
 // Screenshot captures the viewport, one element, or an explicit rect, and
 // writes the PNG to the exact path given.
 func Screenshot(page *rod.Page, p Params) (*Result, error) {
@@ -78,7 +109,7 @@ func Screenshot(page *rod.Page, p Params) (*Result, error) {
 		if e := els[0].ScrollIntoView(); e != nil {
 			return nil, fmt.Errorf("failed to scroll %q into view: %w", p.Selector, e)
 		}
-		data, err = els[0].Screenshot(proto.PageCaptureScreenshotFormatPng, 0)
+		data, err = elementShot(page, els[0])
 
 	case p.Rect != nil:
 		data, err = page.Screenshot(false, &proto.PageCaptureScreenshot{

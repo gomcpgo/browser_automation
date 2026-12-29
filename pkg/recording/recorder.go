@@ -188,7 +188,8 @@ func (r *Recorder) run() {
 
 // feed writes one frame per tick of the output frame rate until the recording
 // ends. Ticks are computed from the start time, so delays do not accumulate and
-// a late writer catches up.
+// a late writer catches up. The first frame is always written: a recording
+// stopped before start was taken would otherwise give ffmpeg empty input.
 func (r *Recorder) feed(w io.Writer, start time.Time) error {
 	for {
 		due := start.Add(time.Duration(r.frames) * time.Second / time.Duration(r.opts.FPS))
@@ -196,7 +197,7 @@ func (r *Recorder) feed(w io.Writer, start time.Time) error {
 		case <-time.After(time.Until(due.Add(encodeLag))):
 		case <-r.ended:
 		}
-		if r.over(due) {
+		if r.frames > 0 && r.over(due) {
 			return nil
 		}
 		if _, err := w.Write(r.frameAt(due)); err != nil {

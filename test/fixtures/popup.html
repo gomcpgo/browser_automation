@@ -1,0 +1,18 @@
+<!DOCTYPE html>
+<html>
+<head><meta charset="utf-8"><title>Popup Fixture</title></head>
+<body style="font-family: Arial, Helvetica, sans-serif">
+  <h1 id="popup-title">Upgrade</h1>
+  <button id="close-self">Close this window</button>
+  <script>
+    // Logged at the very start, and logged and fetched a moment later: a tab
+    // opened by a page is recorded from a moment after it opens.
+    console.log('popup loaded', { at: 'start' });
+    setTimeout(function () {
+      console.log('popup settled');
+      fetch('/api/test');
+    }, 400);
+    document.getElementById('close-self').addEventListener('click', function () { window.close(); });
+  </script>
+</body>
+</html>

@@ -1,9 +1,22 @@
 package handler
 
 import (
+	"github.com/go-rod/rod"
+
+	"github.com/gomcpgo/browser_automation/pkg/browser"
 	"github.com/gomcpgo/browser_automation/pkg/snapshot"
 	"github.com/gomcpgo/mcp/pkg/protocol"
 )
+
+// scope returns the page a tool looks in: the session page, or the page inside
+// the iframe named by the optional frame argument.
+func (h *Handler) scope(sess *browser.Session, args map[string]interface{}) (*rod.Page, error) {
+	frame, err := optString(args, "frame")
+	if err != nil {
+		return nil, err
+	}
+	return sess.Scope(frame)
+}
 
 func (h *Handler) handleSnapshot(args map[string]interface{}) (*protocol.CallToolResponse, error) {
 	sess, err := h.requireSession()
@@ -23,7 +36,11 @@ func (h *Handler) handleSnapshot(args map[string]interface{}) (*protocol.CallToo
 		return errorResponse(err)
 	}
 
-	nodes, err := snapshot.Outline(sess.Page(), snapshot.Params{
+	page, err := h.scope(sess, args)
+	if err != nil {
+		return errorResponse(err)
+	}
+	nodes, err := snapshot.Outline(page, snapshot.Params{
 		Selector:        selector,
 		MaxDepth:        maxDepth,
 		InteractiveOnly: interactiveOnly,
@@ -51,7 +68,11 @@ func (h *Handler) handleGetElement(args map[string]interface{}) (*protocol.CallT
 		return errorResponse(err)
 	}
 
-	info, err := snapshot.Element(sess.Page(), snapshot.ElementParams{
+	page, err := h.scope(sess, args)
+	if err != nil {
+		return errorResponse(err)
+	}
+	info, err := snapshot.Element(page, snapshot.ElementParams{
 		Selector:      selector,
 		IncludeStyles: styles,
 	})
@@ -91,7 +112,11 @@ func (h *Handler) handleFind(args map[string]interface{}) (*protocol.CallToolRes
 	if err != nil {
 		return errorResponse(err)
 	}
-	result, err := snapshot.Find(sess.Page(), params)
+	page, err := h.scope(sess, args)
+	if err != nil {
+		return errorResponse(err)
+	}
+	result, err := snapshot.Find(page, params)
 	if err != nil {
 		return errorResponse(err)
 	}
@@ -111,7 +136,11 @@ func (h *Handler) handleEvaluate(args map[string]interface{}) (*protocol.CallToo
 		return errorResponse(err)
 	}
 
-	value, err := sess.Eval(js)
+	frame, err := optString(args, "frame")
+	if err != nil {
+		return errorResponse(err)
+	}
+	value, err := sess.EvalIn(frame, js)
 	if err != nil {
 		return errorResponse(err)
 	}

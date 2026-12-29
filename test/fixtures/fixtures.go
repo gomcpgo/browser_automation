@@ -8,7 +8,7 @@ import (
 	"strings"
 )
 
-//go:embed testpage.html frame.html strict.html strict.js
+//go:embed testpage.html frame.html strict.html strict.js controls.html frames.html editor.html popup.html
 var files embed.FS
 
 // Handler serves the fixture page plus a small JSON API endpoint.
@@ -33,6 +33,14 @@ func Handler() http.Handler {
 				"default-src 'none'; script-src 'self'; style-src 'none'; require-trusted-types-for 'script'; trusted-types 'none'")
 		case "/strict.js":
 			name = "strict.js"
+		case "/controls.html":
+			name = "controls.html"
+		case "/frames.html":
+			name = "frames.html"
+		case "/editor.html":
+			name = "editor.html"
+		case "/popup.html":
+			name = "popup.html"
 		default:
 			http.NotFound(w, r)
 			return

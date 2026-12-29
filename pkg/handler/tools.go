@@ -27,12 +27,16 @@ func (h *Handler) Tools(exclude ...string) []protocol.Tool {
 	return out
 }
 
+// frameProp is the frame property shared by every tool that looks up an
+// element or runs a script.
+const frameProp = `"frame": {"type": "string", "description": "CSS selector of an iframe. The tool then works on the page inside that frame instead of the main page, and selectors it returns are for use with the same frame. The frame must come from the same address as the page. Bounds of elements in a frame are relative to the frame."},`
+
 var allTools = []protocol.Tool{
 	{
 		Name: "start_session",
-		Description: "Start a browser session. One browser and one page stay open across all " +
-			"subsequent tool calls, and console/network capture begins immediately, so " +
-			"get_console, get_requests and wait_for see the full history. Call this first. " +
+		Description: "Start a browser session. One browser stays open across all subsequent tool " +
+			"calls, with one tab to begin with, and console/network capture begins immediately, " +
+			"so get_console, get_requests and wait_for see the full history. Call this first. " +
 			"Two ways to get sharper screenshots and recordings: scale adds pixels and leaves the " +
 			"layout alone (1920x1080 at scale 2 is recorded in 4K), zoom enlarges the page itself " +
 			"so text is bigger and the layout reflows. " +
@@ -55,6 +59,46 @@ var allTools = []protocol.Tool{
 		InputSchema: json.RawMessage(`{"type": "object", "properties": {}}`),
 	},
 	{
+		Name: "list_tabs",
+		Description: "List the tabs of the session with id, title, URL and which one is current. " +
+			"Every other tool acts on the current tab, and get_console and get_requests return " +
+			"what that tab logged and requested. A tab that the page opens, from a link or " +
+			"window.open, appears here and is recorded from its start, but does not become " +
+			"current by itself.",
+		InputSchema: json.RawMessage(`{"type": "object", "properties": {}}`),
+	},
+	{
+		Name:        "new_tab",
+		Description: "Open another tab, at the size of the session, and make it current. For tests with two windows on the same app. Refused while a recording runs.",
+		InputSchema: json.RawMessage(`{
+				"type": "object",
+				"properties": {
+					"url": {"type": "string", "description": "Absolute URL to load in the new tab (default: a blank page)"}
+				}
+			}`),
+	},
+	{
+		Name:        "switch_tab",
+		Description: "Make another tab current, so that the other tools act on it. Each tab keeps its page, console and requests. Refused while a recording runs.",
+		InputSchema: json.RawMessage(`{
+				"type": "object",
+				"properties": {
+					"id": {"type": "integer", "description": "Id of the tab, from list_tabs"}
+				},
+				"required": ["id"]
+			}`),
+	},
+	{
+		Name:        "close_tab",
+		Description: "Close a tab. After the current tab is closed, the one used before it becomes current. The last tab cannot be closed: use close_session.",
+		InputSchema: json.RawMessage(`{
+				"type": "object",
+				"properties": {
+					"id": {"type": "integer", "description": "Id of the tab, from list_tabs (default: the current tab)"}
+				}
+			}`),
+	},
+	{
 		Name: "navigate",
 		Description: "Navigate the session page to a URL and wait for the load event. Session " +
 			"zoom is re-applied after the load.",
@@ -67,6 +111,19 @@ var allTools = []protocol.Tool{
 			}`),
 	},
 	{
+		Name: "resize",
+		Description: "Change the size of the page during a session, keeping the page and its " +
+			"state, to check a layout at several widths. Refused while a recording runs.",
+		InputSchema: json.RawMessage(`{
+				"type": "object",
+				"properties": {
+					"width": {"type": "integer", "description": "Viewport width in CSS pixels"},
+					"height": {"type": "integer", "description": "Viewport height in CSS pixels"}
+				},
+				"required": ["width", "height"]
+			}`),
+	},
+	{
 		Name: "snapshot",
 		Description: "Compact outline of the visible page: one line per meaningful element with a " +
 			"CSS selector that is verified unique where possible. Far smaller than an " +
@@ -75,6 +132,7 @@ var allTools = []protocol.Tool{
 		InputSchema: json.RawMessage(`{
 				"type": "object",
 				"properties": {
+					` + frameProp + `
 					"selector": {"type": "string", "description": "Scope the outline to this element's subtree (default: whole body)"},
 					"max_depth": {"type": "integer", "description": "Maximum nesting levels to descend (default 12)"},
 					"interactive_only": {"type": "boolean", "description": "List only links, buttons, inputs and other interactive elements (default false)"}
@@ -90,6 +148,7 @@ var allTools = []protocol.Tool{
 		InputSchema: json.RawMessage(`{
 				"type": "object",
 				"properties": {
+					` + frameProp + `
 					"selector": {"type": "string", "description": "CSS selector. If it matches several elements the first is used and match_count reports the total."},
 					"include_styles": {"type": "array", "items": {"type": "string"}, "description": "Extra computed CSS properties to return, e.g. [\"z-index\", \"pointer-events\", \"overflow\"]. display, visibility and opacity are always included."}
 				},
@@ -97,14 +156,55 @@ var allTools = []protocol.Tool{
 			}`),
 	},
 	{
-		Name:        "click",
-		Description: "Click the first element matching the selector. Scrolls it into view first.",
+		Name: "click",
+		Description: "Click the first element matching the selector, scrolling it into view first, " +
+			"or click a point of the viewport given as x and y, for places that have no element " +
+			"of their own. count 2 is a double click.",
 		InputSchema: json.RawMessage(`{
 				"type": "object",
 				"properties": {
-					"selector": {"type": "string", "description": "CSS selector of the element to click"}
+					` + frameProp + `
+					"selector": {"type": "string", "description": "CSS selector of the element to click. Pass this or x and y."},
+					"x": {"type": "number", "description": "Horizontal position in CSS pixels of the viewport, as in the rect of screenshot and in the bounds get_element and find report for elements of the main page"},
+					"y": {"type": "number", "description": "Vertical position in CSS pixels of the viewport"},
+					"count": {"type": "integer", "description": "Number of clicks (default 1); 2 for a double click"}
+				}
+			}`),
+	},
+	{
+		Name: "drag",
+		Description: "Press the mouse at one place, move it to another with moves in between, and " +
+			"let go. For things that follow the mouse and cannot be clicked: splitters, resize " +
+			"handles, objects on a canvas. Each end is an element or a point of the viewport, and " +
+			"the end can also be an offset from the start, which is the easy way to move " +
+			"something by a distance. Returns both points. It does not start HTML drag and drop " +
+			"of draggable elements.",
+		InputSchema: json.RawMessage(`{
+				"type": "object",
+				"properties": {
+					"from": {
+						"type": "object",
+						"description": "Where the mouse goes down: {\"selector\": \"...\"} for the middle of an element, or {\"x\": 300, \"y\": 120} in CSS pixels of the viewport",
+						"properties": {
+							"selector": {"type": "string"},
+							"x": {"type": "number"},
+							"y": {"type": "number"}
+						}
+					},
+					"to": {
+						"type": "object",
+						"description": "Where the mouse is let go: {\"selector\": \"...\"}, {\"x\": 500, \"y\": 120}, or {\"dx\": 200, \"dy\": 0} as a distance from the start in CSS pixels of the viewport",
+						"properties": {
+							"selector": {"type": "string"},
+							"x": {"type": "number"},
+							"y": {"type": "number"},
+							"dx": {"type": "number"},
+							"dy": {"type": "number"}
+						}
+					},
+					"frame": {"type": "string", "description": "CSS selector of an iframe in which the selectors of from and to are looked up. Points and distances are always those of the whole viewport."}
 				},
-				"required": ["selector"]
+				"required": ["from", "to"]
 			}`),
 	},
 	{
@@ -113,6 +213,7 @@ var allTools = []protocol.Tool{
 		InputSchema: json.RawMessage(`{
 				"type": "object",
 				"properties": {
+					` + frameProp + `
 					"selector": {"type": "string", "description": "CSS selector of the input, textarea or contenteditable element"},
 					"text": {"type": "string", "description": "Text to type"},
 					"clear": {"type": "boolean", "description": "Clear existing content before typing (default false)"},
@@ -132,6 +233,7 @@ var allTools = []protocol.Tool{
 		InputSchema: json.RawMessage(`{
 				"type": "object",
 				"properties": {
+					` + frameProp + `
 					"selector": {"type": "string", "description": "CSS selector of the editor; it is focused first. Use find (role textbox, aria_label, placeholder) to get one."},
 					"text": {"type": "string", "description": "Text to insert; may contain newlines"},
 					"newline": {"type": "string", "enum": ["shift_enter", "enter", "none"], "description": "How to send each newline: shift_enter (default, a soft line break in most chat editors), enter (a key press that may submit), none (newlines become spaces)"},
@@ -150,6 +252,7 @@ var allTools = []protocol.Tool{
 		InputSchema: json.RawMessage(`{
 				"type": "object",
 				"properties": {
+					` + frameProp + `
 					"text": {"type": "string", "description": "Visible text substring, e.g. \"Daily Mantras\""},
 					"aria_label": {"type": "string", "description": "aria-label substring, e.g. \"Updates\""},
 					"role": {"type": "string", "description": "Exact ARIA role, explicit or implicit: button, link, textbox, listitem, heading, ..."},
@@ -159,6 +262,22 @@ var allTools = []protocol.Tool{
 					"visible_only": {"type": "boolean", "description": "Skip elements that are not rendered (default true)"},
 					"max_results": {"type": "integer", "description": "Maximum matches to return (default 10); total reports how many there were"}
 				}
+			}`),
+	},
+	{
+		Name: "select_option",
+		Description: "Choose an option of a native <select>, which click cannot operate. Pass " +
+			"either value or label. Fires input and change, so framework bindings follow. When " +
+			"nothing matches, the error lists the options.",
+		InputSchema: json.RawMessage(`{
+				"type": "object",
+				"properties": {
+					` + frameProp + `
+					"selector": {"type": "string", "description": "CSS selector of the <select>"},
+					"value": {"type": "string", "description": "The option's value attribute, matched exactly"},
+					"label": {"type": "string", "description": "The option's visible text, matched exactly"}
+				},
+				"required": ["selector"]
 			}`),
 	},
 	{
@@ -179,6 +298,7 @@ var allTools = []protocol.Tool{
 		InputSchema: json.RawMessage(`{
 				"type": "object",
 				"properties": {
+					` + frameProp + `
 					"selector": {"type": "string", "description": "CSS selector of the element to hover"}
 				},
 				"required": ["selector"]
@@ -191,6 +311,7 @@ var allTools = []protocol.Tool{
 		InputSchema: json.RawMessage(`{
 				"type": "object",
 				"properties": {
+					` + frameProp + `
 					"selector": {"type": "string", "description": "Scroll this element into view"},
 					"x": {"type": "number", "description": "Horizontal scroll delta in pixels"},
 					"y": {"type": "number", "description": "Vertical scroll delta in pixels (positive scrolls down)"}
@@ -207,6 +328,7 @@ var allTools = []protocol.Tool{
 		InputSchema: json.RawMessage(`{
 				"type": "object",
 				"properties": {
+					` + frameProp + `
 					"condition": {"type": "string", "enum": ["text_visible", "text_gone", "selector_visible", "selector_hidden", "console_matches", "network_idle", "js_true"], "description": "Which condition to wait for"},
 					"text": {"type": "string", "description": "For text_visible / text_gone: the text to look for in visible elements"},
 					"selector": {"type": "string", "description": "For selector_visible / selector_hidden: the CSS selector"},
@@ -253,13 +375,43 @@ var allTools = []protocol.Tool{
 			}`),
 	},
 	{
-		Name: "evaluate",
-		Description: "Evaluate a JavaScript expression in the page and return its JSON value. Use " +
-			"it to read application state directly, e.g. app store contents, computed values or " +
-			"element counts.",
+		Name: "intercept_requests",
+		Description: "From now on, delay, fail or answer the requests of the page that match, to " +
+			"test what the UI does when the backend is slow, fails or returns something unusual. " +
+			"Stays active until clear_intercepts or the end of the session. When several " +
+			"intercepts match a request, the one added first wins. Intercepted requests are " +
+			"marked in get_requests.",
 		InputSchema: json.RawMessage(`{
 				"type": "object",
 				"properties": {
+					"url_pattern": {"type": "string", "description": "Go regular expression matched against the request URL, e.g. \"/api/chat$\""},
+					"method": {"type": "string", "description": "Only requests with this HTTP method, e.g. POST (default: any)"},
+					"action": {"type": "string", "enum": ["delay", "fail", "respond"], "description": "delay: hold the request for delay_ms, then let it go on to the backend. fail: a network error, as when the server cannot be reached. respond: answer with status and body without reaching the backend."},
+					"delay_ms": {"type": "integer", "description": "For delay: milliseconds to hold the request"},
+					"status": {"type": "integer", "description": "For respond: HTTP status (default 200)"},
+					"body": {"type": "string", "description": "For respond: the response body. Sent as application/json when it is valid JSON, else as text/plain."}
+				},
+				"required": ["url_pattern", "action"]
+			}`),
+	},
+	{
+		Name:        "clear_intercepts",
+		Description: "Remove every intercept added with intercept_requests, so requests reach the backend again.",
+		InputSchema: json.RawMessage(`{"type": "object", "properties": {}}`),
+	},
+	{
+		Name: "evaluate",
+		Description: "Evaluate a JavaScript expression in the page and return its JSON value. Use " +
+			"it to read application state directly, e.g. app store contents, computed values or " +
+			"element counts. It takes an expression, not a function and not statements: the server " +
+			"runs it as () => (js). \"() => document.title\" returns {}, because the function is " +
+			"never called. For statements wrap them in a function that is called at " +
+			"once: \"(() => { const n = document.querySelectorAll('.message'); return n.length; })()\". " +
+			"A promise is awaited, so \"(async () => { ... })()\" works too.",
+		InputSchema: json.RawMessage(`{
+				"type": "object",
+				"properties": {
+					` + frameProp + `
 					"js": {"type": "string", "description": "JS expression, e.g. \"document.querySelectorAll('.message').length\" or \"window.__store.state\""}
 				},
 				"required": ["js"]
@@ -274,6 +426,7 @@ var allTools = []protocol.Tool{
 		InputSchema: json.RawMessage(`{
 				"type": "object",
 				"properties": {
+					` + frameProp + `
 					"output_path": {"type": "string", "description": "Absolute path of the PNG to write. Parent directories are created."},
 					"selector": {"type": "string", "description": "Capture just this element's box. Mutually exclusive with rect."},
 					"rect": {

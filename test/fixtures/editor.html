@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>Editor frame</title>
+  <style>
+    body { margin: 0; padding: 12px; font-family: Arial, Helvetica, sans-serif; }
+    #frame-btn { display: block; width: 120px; height: 40px; border: 0; background: rgb(255, 0, 0); color: transparent; }
+    #frame-below { margin-top: 600px; }
+  </style>
+</head>
+<body>
+  <h2 id="frame-title">Editor</h2>
+  <input id="frame-input" type="text" placeholder="Document name">
+  <div id="frame-editor" contenteditable="true" role="textbox" style="border: 1px solid #333; min-height: 20px;"></div>
+  <select id="frame-select">
+    <option value="a">Arial</option>
+    <option value="b">Baskerville</option>
+  </select>
+  <button id="frame-btn">Save</button>
+  <p id="frame-result"></p>
+  <div style="position: relative; height: 40px;">
+    <div id="frame-handle" style="position: absolute; left: 10px; top: 5px; width: 30px; height: 30px; background: #16a34a;"></div>
+  </div>
+  <p id="frame-below">Below the fold of the frame <button id="frame-below-btn">Deep</button></p>
+
+  <script>
+    window.frameState = { saves: 0, hovered: false };
+    // A drag made of mouse events, as splitters and editors do it.
+    function draggable(el, state) {
+      var from = null;
+      el.addEventListener('mousedown', function (e) {
+        from = { x: e.clientX, y: e.clientY, left: el.offsetLeft, top: el.offsetTop };
+        state.moves = 0;
+        e.preventDefault();
+      });
+      document.addEventListener('mousemove', function (e) {
+        if (!from) return;
+        state.moves++;
+        el.style.left = (from.left + e.clientX - from.x) + 'px';
+        el.style.top = (from.top + e.clientY - from.y) + 'px';
+      });
+      document.addEventListener('mouseup', function () {
+        if (from) state.drops = (state.drops || 0) + 1;
+        from = null;
+      });
+    }
+    draggable(document.getElementById('frame-handle'), window.frameState);
+    var btn = document.getElementById('frame-btn');
+    btn.addEventListener('click', function () {
+      window.frameState.saves++;
+      document.getElementById('frame-result').textContent = 'saved ' + window.frameState.saves;
+    });
+    document.getElementById('frame-below-btn').addEventListener('click', function () { window.frameState.deep = true; });
+    btn.addEventListener('mouseenter', function () { window.frameState.hovered = true; });
+  </script>
+</body>
+</html>

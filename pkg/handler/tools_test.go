@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -32,6 +33,15 @@ func TestToolsExclude(t *testing.T) {
 	for _, want := range []string{"insert_text", "find", "type_text", "screenshot"} {
 		if !names[want] {
 			t.Fatalf("tool %s missing from the list", want)
+		}
+	}
+}
+
+func TestToolSchemasAreValidJSON(t *testing.T) {
+	for _, tool := range New("").Tools() {
+		var schema map[string]interface{}
+		if err := json.Unmarshal(tool.InputSchema, &schema); err != nil {
+			t.Errorf("%s: %v", tool.Name, err)
 		}
 	}
 }

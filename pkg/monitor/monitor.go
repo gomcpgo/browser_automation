@@ -18,6 +18,9 @@ type Monitor struct {
 	console  []ConsoleEntry
 	requests []*Request
 	byID     map[string]*Request
+	// intercepted holds marks for requests whose start has not been seen
+	// yet: Chrome does not promise which of the two it reports first.
+	intercepted map[string]string
 
 	inFlight     int
 	lastActivity time.Time
@@ -27,6 +30,7 @@ type Monitor struct {
 func New() *Monitor {
 	return &Monitor{
 		byID:         make(map[string]*Request),
+		intercepted:  make(map[string]string),
 		lastActivity: time.Now(),
 	}
 }
@@ -47,7 +51,8 @@ func (m *Monitor) RequestStarted(id, url, method string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
-	r := &Request{ID: id, URL: url, Method: method, Start: time.Now()}
+	r := &Request{ID: id, URL: url, Method: method, Start: time.Now(), Intercepted: m.intercepted[id]}
+	delete(m.intercepted, id)
 	m.requests = append(m.requests, r)
 	m.byID[id] = r
 	m.inFlight++
@@ -100,6 +105,18 @@ func (m *Monitor) RequestFailed(id, errText string) {
 		m.inFlight--
 	}
 	m.lastActivity = time.Now()
+}
+
+// MarkIntercepted records that an intercept handled the request, by its action.
+func (m *Monitor) MarkIntercepted(id, action string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	if r, ok := m.byID[id]; ok {
+		r.Intercepted = action
+		return
+	}
+	m.intercepted[id] = action
 }
 
 // SetBody stores a captured response body.

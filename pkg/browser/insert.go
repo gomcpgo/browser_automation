@@ -48,7 +48,8 @@ type InsertResult struct {
 // are not broken up into key events. Between lines it sends one key event
 // (Shift+Enter by default). It never sends a trailing Enter: submitting is a
 // separate, deliberate PressKey.
-func (s *Session) InsertText(selector, text, newline string, clear bool) (*InsertResult, error) {
+func (s *Session) InsertText(t Target, text, newline string, clear bool) (*InsertResult, error) {
+	selector := t.Selector
 	switch newline {
 	case "":
 		newline = NewlineShiftEnter
@@ -58,7 +59,7 @@ func (s *Session) InsertText(selector, text, newline string, clear bool) (*Inser
 			NewlineShiftEnter, NewlineEnter, NewlineNone, newline)
 	}
 
-	el, count, err := s.element(selector)
+	el, count, err := s.element(t)
 	if err != nil {
 		return nil, err
 	}
